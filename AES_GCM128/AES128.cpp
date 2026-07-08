@@ -182,21 +182,35 @@ void AES128::printArray(byte* arr, int length)
 
 void AES128::aes128EncryptPtr(byte* input, byte* key, byte* output)
 {
-	byte roundKey[16];
-	u128Copy(key, roundKey);
+	// Single-block convenience wrapper. Callers that encrypt more than one
+	// block with the same key (e.g. CTR mode) should call expandKeySchedule
+	// once and reuse aes128EncryptWithSchedule directly instead, to avoid
+	// re-deriving the round-key schedule on every block.
+	byte roundKeys[RoundKeyCount * 16];
+	expandKeySchedule(key, roundKeys);
+	aes128EncryptWithSchedule(input, roundKeys, output);
+}
+
+void AES128::expandKeySchedule(byte* key, byte* roundKeys)
+{
+	u128Copy(key, roundKeys);
+	for (int round = 1; round <= 10; round++)
+	{
+		u128Copy(roundKeys + (round - 1) * 16, roundKeys + round * 16);
+		keyExpansion(roundKeys + round * 16, round);
+	}
+}
+
+void AES128::aes128EncryptWithSchedule(byte* input, byte* roundKeys, byte* output)
+{
 	__m128i cipher = _mm_loadu_si128((__m128i*) input);
-	__m128i memRoundKey = _mm_loadu_si128((__m128i*) roundKey);
-	cipher = _mm_xor_si128(cipher, memRoundKey);
+	cipher = _mm_xor_si128(cipher, _mm_loadu_si128((__m128i*) roundKeys));
 
 	for (int round = 1; round < 10; round++)
 	{
-		keyExpansion(roundKey, round);
-		memRoundKey = _mm_loadu_si128((__m128i*) roundKey);
-		cipher = _mm_aesenc_si128(cipher, memRoundKey);
+		cipher = _mm_aesenc_si128(cipher, _mm_loadu_si128((__m128i*) (roundKeys + round * 16)));
 	}
-	keyExpansion(roundKey, 10);
-	memRoundKey = _mm_loadu_si128((__m128i*) roundKey);
-	cipher = _mm_aesenclast_si128(cipher, memRoundKey);
+	cipher = _mm_aesenclast_si128(cipher, _mm_loadu_si128((__m128i*) (roundKeys + 10 * 16)));
 	_mm_storeu_si128((__m128i*)output, cipher);
 }
 
